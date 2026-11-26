@@ -8,6 +8,7 @@ import { PROXY_SECRET_HEADER } from "../lib/edge/secret.ts";
 import { NeonClient } from "../lib/neon/client.ts";
 import { connect } from "../lib/store/store.ts";
 import { exportSigningKey, generateSigningKey } from "../lib/tokens/keys.ts";
+import { isWellFormedText } from "../lib/validation/well-formed-text.ts";
 
 // Nothing listens on these hosts: a request that gets past validation fails instead of
 // provisioning anything.
@@ -51,12 +52,14 @@ const errorBody = z.object({
 	error: z.object({ code: z.string(), message: z.string() }),
 });
 
-const register = (body: unknown) =>
+const post = (body: string) =>
 	app.request("/v1/agent/identity", {
 		method: "POST",
 		headers: { "content-type": "application/json", [PROXY_SECRET_HEADER]: proxySecret },
-		body: JSON.stringify(body),
+		body,
 	});
+
+const register = (body: unknown) => post(JSON.stringify(body));
 
 describe("POST /v1/agent/identity", () => {
 	it.each([
@@ -68,5 +71,35 @@ describe("POST /v1/agent/identity", () => {
 		const { error } = errorBody.parse(await response.json());
 		expect(error.code).toBe("invalid_request");
 		expect(error.message).toContain(`${field}: Must not contain a null character`);
+	});
+
+	// The escapes stay JSON text: a JS string with a lone surrogate would be sent as U+FFFD.
+	it.each([
+		["a lone high surrogate", String.raw`"agent \ud83d"`],
+		["a lone low surrogate", String.raw`"\ude00 agent"`],
+	])("refuses a source with %s before provisioning", async (_, source) => {
+		const response = await post(`{"type":"anonymous","source":${source}}`);
+		expect(response.status).toBe(400);
+		const { error } = errorBody.parse(await response.json());
+		expect(error.code).toBe("invalid_request");
+		expect(error.message).toContain(
+			"source: Expected text without unpaired UTF-16 surrogates.",
+		);
+	});
+
+	it("passes a body the neon CLI sends through validation", async () => {
+		const response = await register({
+			type: "anonymous",
+			capabilities: ["postgres"],
+			source: "neon_cli",
+		});
+		const { error } = errorBody.parse(await response.json());
+		expect(error.code).not.toBe("invalid_request");
+	});
+});
+
+describe("isWellFormedText", () => {
+	it.each(["raw_api", "neon-cli", "agent 😀"])("accepts %s", (source) => {
+		expect(isWellFormedText(source)).toBe(true);
 	});
 });

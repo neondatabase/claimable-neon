@@ -108,6 +108,7 @@ import {
 	verifyAssertion,
 } from "../tokens/tokens.ts";
 import { nonEmptyStringArray } from "../validation/string-array.ts";
+import { isWellFormedText } from "../validation/well-formed-text.ts";
 
 const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
@@ -128,6 +129,7 @@ const identityRequest = z
 			.min(1)
 			.max(100)
 			.refine(hasNoNullCharacter, NULL_CHARACTER_MESSAGE)
+			.refine(isWellFormedText, "Expected text without unpaired UTF-16 surrogates.")
 			.default("raw_api"),
 		region_id: z.enum(REGIONS).optional(),
 		project_name: z.string().trim().min(1).max(256).optional(),
