@@ -4,7 +4,7 @@ import { loadConfig } from "../lib/config/config.ts";
 
 const validEnvironment = {
 	PUBLIC_ORIGIN: "https://claimable.neon.tech",
-	DATABASE_URL: "postgresql://service:secret@example.test/claimable",
+	DATABASE_URL: "postgresql://example.test/claimable",
 	NEON_API_KEY: "napi_service_user",
 	NEON_ORG_API_KEY: "napi_org",
 	NEON_ORG_ID: "org-test",
@@ -124,8 +124,7 @@ describe("service configuration", () => {
 		expect(() =>
 			loadConfig({
 				...validEnvironment,
-				DATABASE_URL:
-					"postgresql://service:secret@ep-x-pooler.c-5.us-east-2.aws.neon.tech/claimable",
+				DATABASE_URL: "postgresql://ep-x-pooler.c-5.us-east-2.aws.neon.tech/claimable",
 			}),
 		).toThrow("DATABASE_URL_UNPOOLED");
 	});
@@ -133,10 +132,8 @@ describe("service configuration", () => {
 	it("uses DATABASE_URL_UNPOOLED when the pooled URL is also set", () => {
 		const config = loadConfig({
 			...validEnvironment,
-			DATABASE_URL:
-				"postgresql://service:secret@ep-x-pooler.c-5.us-east-2.aws.neon.tech/claimable",
-			DATABASE_URL_UNPOOLED:
-				"postgresql://service:secret@ep-x.c-5.us-east-2.aws.neon.tech/claimable",
+			DATABASE_URL: "postgresql://ep-x-pooler.c-5.us-east-2.aws.neon.tech/claimable",
+			DATABASE_URL_UNPOOLED: "postgresql://ep-x.c-5.us-east-2.aws.neon.tech/claimable",
 		});
 		expect(new URL(config.databaseUrl).hostname).toBe("ep-x.c-5.us-east-2.aws.neon.tech");
 	});

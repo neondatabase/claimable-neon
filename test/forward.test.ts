@@ -90,9 +90,12 @@ describe("forwarder configuration", () => {
 	});
 
 	it("refuses credentials in the Function URL", () => {
+		const origin = new URL("https://fn.example.test");
+		origin.username = "user";
+		origin.password = "pass";
 		expect(() =>
 			loadForwarderConfig({
-				NEON_FUNCTION_ORIGIN: "https://user:pass@fn.example.test",
+				NEON_FUNCTION_ORIGIN: origin.href,
 				PROXY_SHARED_SECRET: "shared-secret",
 			}),
 		).toThrow("NEON_FUNCTION_ORIGIN must not include credentials.");

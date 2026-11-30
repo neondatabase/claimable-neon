@@ -16,7 +16,7 @@ describe("analytics", () => {
 describe("analytics configuration", () => {
 	const validEnvironment = {
 		PUBLIC_ORIGIN: "https://claimable.neon.tech",
-		DATABASE_URL: "postgresql://service:secret@example.test/claimable",
+		DATABASE_URL: "postgresql://example.test/claimable",
 		NEON_API_KEY: "napi_service_user",
 		NEON_ORG_API_KEY: "napi_org",
 		NEON_ORG_ID: "org-test",

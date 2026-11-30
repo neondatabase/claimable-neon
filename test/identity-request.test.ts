@@ -12,7 +12,7 @@ import { isWellFormedText } from "../lib/validation/well-formed-text.ts";
 
 // Nothing listens on these hosts: a request that gets past validation fails instead of
 // provisioning anything.
-const unreachableDatabase = "postgresql://claimable:claimable@127.0.0.1:1/claimable";
+const unreachableDatabase = "postgresql://127.0.0.1:1/claimable";
 const unreachableNeonApi = "http://127.0.0.1:1/api/v2";
 const proxySecret = "proxy-secret";
 const signingKey = await generateSigningKey();
