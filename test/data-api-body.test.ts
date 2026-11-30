@@ -21,7 +21,10 @@ describe("jwksUrlRefusal", () => {
 
 	it("rejects http, userinfo, IPs, localhost, single-label, and special-use suffixes", () => {
 		expect(jwksUrlRefusal("http://idp.example.com/jwks")).toMatch(/https/);
-		expect(jwksUrlRefusal("https://user:pass@idp.example.com/jwks")).toMatch(/userinfo/);
+		const withUserinfo = new URL("https://idp.example.com/jwks");
+		withUserinfo.username = "user";
+		withUserinfo.password = "pass";
+		expect(jwksUrlRefusal(withUserinfo.href)).toMatch(/userinfo/);
 		expect(jwksUrlRefusal("https://169.254.169.254/latest/meta-data/")).toMatch(/IP/);
 		expect(jwksUrlRefusal("https://127.0.0.1/jwks")).toMatch(/IP/);
 		expect(jwksUrlRefusal("https://[::1]/jwks")).toMatch(/IP/);

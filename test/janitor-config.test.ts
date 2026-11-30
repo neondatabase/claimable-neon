@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadJanitorConfig } from "../lib/janitor/config.ts";
 
 const validEnvironment = {
-	DATABASE_URL: "postgresql://service:secret@example.test/claimable",
+	DATABASE_URL: "postgresql://example.test/claimable",
 	NEON_ORG_API_KEY: "napi_org",
 	NEON_ORG_ID: "org-test",
 };
@@ -18,14 +18,14 @@ describe("janitor configuration", () => {
 	it("prefers DATABASE_URL_UNPOOLED and refuses a pooler hostname", () => {
 		const config = loadJanitorConfig({
 			...validEnvironment,
-			DATABASE_URL: "postgresql://service:secret@ep-x-pooler.example.test/claimable",
-			DATABASE_URL_UNPOOLED: "postgresql://service:secret@ep-x.example.test/claimable",
+			DATABASE_URL: "postgresql://ep-x-pooler.example.test/claimable",
+			DATABASE_URL_UNPOOLED: "postgresql://ep-x.example.test/claimable",
 		});
 		expect(config.databaseUrl).toContain("ep-x.example.test");
 		expect(() =>
 			loadJanitorConfig({
 				...validEnvironment,
-				DATABASE_URL: "postgresql://service:secret@ep-x-pooler.example.test/claimable",
+				DATABASE_URL: "postgresql://ep-x-pooler.example.test/claimable",
 			}),
 		).toThrow("DATABASE_URL_UNPOOLED");
 	});

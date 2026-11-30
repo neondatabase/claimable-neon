@@ -6,10 +6,10 @@ import { loadJanitorConfig } from "../lib/janitor/config.ts";
 import { NeonClient } from "../lib/neon/client.ts";
 import { connect } from "../lib/store/store.ts";
 
-const sql = connect("postgresql://janitor:janitor@127.0.0.1:1/janitor");
+const sql = connect("postgresql://127.0.0.1:1/janitor");
 const app = createJanitorApp({
 	config: loadJanitorConfig({
-		DATABASE_URL: "postgresql://janitor:janitor@127.0.0.1:1/janitor",
+		DATABASE_URL: "postgresql://127.0.0.1:1/janitor",
 		NEON_ORG_API_KEY: "napi_org",
 		NEON_ORG_ID: "org-test",
 	}),
