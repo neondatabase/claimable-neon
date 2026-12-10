@@ -87,6 +87,56 @@ describe("POST /v1/agent/identity", () => {
 		);
 	});
 
+	it("refuses Realtime outside the Realtime regions before provisioning", async () => {
+		const response = await register({
+			type: "anonymous",
+			capabilities: ["postgres", "realtime"],
+			region_id: "aws-us-west-2",
+		});
+		expect(response.status).toBe(400);
+		const { error } = errorBody.parse(await response.json());
+		expect(error.code).toBe("invalid_request");
+		expect(error.message).toBe(
+			"Realtime is not available in aws-us-west-2. Pick one of: aws-us-east-2, aws-us-east-1, aws-eu-central-1, aws-ap-southeast-1.",
+		);
+	});
+
+	it("refuses realtime options without the realtime capability", async () => {
+		const response = await register({
+			type: "anonymous",
+			capabilities: ["postgres"],
+			realtime: { allowed_origins: ["https://app.example.com"] },
+		});
+		expect(response.status).toBe(400);
+		const { error } = errorBody.parse(await response.json());
+		expect(error.message).toBe(
+			"realtime configuration requires the realtime capability.",
+		);
+	});
+
+	it("refuses an allowed origin with a path before provisioning", async () => {
+		const response = await register({
+			type: "anonymous",
+			capabilities: ["realtime"],
+			realtime: { allowed_origins: ["https://app.example.com/chat"] },
+		});
+		expect(response.status).toBe(400);
+		const { error } = errorBody.parse(await response.json());
+		expect(error.message).toContain("realtime.allowed_origins.0");
+	});
+
+	it("passes a Realtime body the neon CLI sends through validation", async () => {
+		const response = await register({
+			type: "anonymous",
+			capabilities: ["postgres", "realtime"],
+			source: "neon_cli",
+			region_id: "aws-eu-central-1",
+			realtime: { allowed_origins: ["http://localhost:3000", "*"] },
+		});
+		const { error } = errorBody.parse(await response.json());
+		expect(error.code).not.toBe("invalid_request");
+	});
+
 	it("passes a body the neon CLI sends through validation", async () => {
 		const response = await register({
 			type: "anonymous",

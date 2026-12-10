@@ -6,6 +6,7 @@ import {
 	listProjectPasswordRoles,
 	resetProjectRolePasswords,
 	revokeProjectKey,
+	rotateRealtimeSecret,
 	setProjectEndpointsDisabled,
 } from "../neon/provisioning.ts";
 import {
@@ -72,8 +73,9 @@ const rotateAndQuiesceProjectRoles = async (
 };
 
 /**
- * Rotate issued Postgres secrets and revoke control-plane access before exposing a transfer URL.
- * Auth and Data API stay enabled: they issue URLs, not secrets the agent could keep.
+ * Rotate issued Postgres and Realtime secrets and revoke control-plane access before exposing a
+ * transfer URL. Auth and Data API stay enabled: they issue URLs, not secrets the agent could
+ * keep. Realtime stays enabled with a new secret.
  */
 export const prepareClaimTransfer = async (
 	dependencies: ClaimReconciliationDependencies,
@@ -98,6 +100,7 @@ export const prepareClaimTransfer = async (
 		await markProjectKeyRevoked(dependencies.sql, registration.id);
 	}
 
+	await rotateRealtimeSecret(dependencies.orgClient, project);
 	await rotateAndQuiesceProjectRoles(dependencies, project);
 
 	const derivedCredentials = await liveDerivedCredentials(

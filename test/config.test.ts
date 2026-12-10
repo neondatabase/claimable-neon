@@ -20,6 +20,10 @@ describe("service configuration", () => {
 		expect(config.neonApiKeyKind).toBe("service_user");
 	});
 
+	it("creates Postgres 18 projects by default, which Realtime requires", () => {
+		expect(loadConfig(validEnvironment).neonPgVersion).toBe(18);
+	});
+
 	it("allows a local-user key only on localhost", () => {
 		const config = loadConfig({
 			...validEnvironment,
