@@ -15,6 +15,7 @@ import {
 	withGrantableConfigureScopes,
 	withGrantedCapability,
 	withoutDataApiQuery,
+	withoutRealtimeRead,
 } from "../lib/capabilities/scopes.ts";
 
 describe("decideCapabilities", () => {
@@ -114,12 +115,13 @@ describe("scopesForCapabilities", () => {
 });
 
 describe("withGrantableConfigureScopes", () => {
-	it("adds Auth and Data API configure scopes to a postgres-only token", () => {
+	it("adds Auth, Data API, and Realtime configure scopes to a postgres-only token", () => {
 		expect(withGrantableConfigureScopes(scopesForCapabilities(["postgres"]))).toEqual([
 			"postgres.read",
 			"postgres.write",
 			"data_api.configure",
 			"auth.configure",
+			"realtime.configure",
 		]);
 	});
 
@@ -135,6 +137,7 @@ describe("withGrantableConfigureScopes", () => {
 			"data_api.query",
 			"data_api.configure",
 			"auth.configure",
+			"realtime.configure",
 		]);
 	});
 });
@@ -150,6 +153,28 @@ describe("withoutDataApiQuery", () => {
 			"postgres.write",
 			"data_api.configure",
 			"auth.configure",
+			"realtime.configure",
+		]);
+	});
+});
+
+describe("Realtime scopes", () => {
+	it("grants realtime.read only once Realtime is enabled, and drops it on disable", () => {
+		const base = withGrantableConfigureScopes(scopesForCapabilities(["postgres"]));
+		expect(base).not.toContain("realtime.read");
+		const enabled = withGrantedCapability(base, "realtime");
+		expect(enabled).toContain("realtime.read");
+		expect(withoutRealtimeRead(enabled)).toEqual(base);
+	});
+
+	it("grants Realtime on request", () => {
+		expect(grantedCapabilities(decideCapabilities(["realtime"]))).toEqual([
+			"postgres",
+			"realtime",
+		]);
+		expect(scopesForCapabilities(["realtime"])).toEqual([
+			"realtime.read",
+			"realtime.configure",
 		]);
 	});
 });

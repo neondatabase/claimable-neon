@@ -65,12 +65,20 @@ create table if not exists project_keys (
 -- encrypting the whole payload keeps one storage rule for every capability credential.
 create table if not exists service_credentials (
     registration_id   text        not null references registrations (id) on delete cascade,
-    capability        text        not null check (capability in ('auth', 'data_api')),
+    capability        text        not null,
     ciphertext        bytea       not null,
     nonce             bytea       not null,
     created_at        timestamptz not null default now(),
     primary key (registration_id, capability)
 );
+
+-- Same idempotent widening as derived_credentials_kind_check below. Older databases carry the
+-- inline check under its generated name.
+alter table service_credentials
+    drop constraint if exists service_credentials_capability_check;
+alter table service_credentials
+    add constraint service_credentials_capability_check
+    check (capability in ('auth', 'data_api', 'realtime'));
 
 -- Issued assertions and access tokens, so both can be revoked. A JWT that cannot be revoked is
 -- not acceptable here: claiming a project must invalidate everything minted before it.
@@ -112,7 +120,7 @@ alter table derived_credentials
     drop constraint if exists derived_credentials_kind_check;
 alter table derived_credentials
     add constraint derived_credentials_kind_check
-    check (kind in ('branch_credential', 'connection_uri', 'role_password'));
+    check (kind in ('branch_credential', 'connection_uri', 'role_password', 'realtime_secret'));
 
 create index if not exists derived_credentials_live_idx
     on derived_credentials (registration_id)

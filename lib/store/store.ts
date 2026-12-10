@@ -433,7 +433,15 @@ export const markProjectKeyRevoked = async (
 	);
 };
 
-export type ServiceCredentialCapability = "auth" | "data_api";
+const SERVICE_CREDENTIAL_CAPABILITIES = ["auth", "data_api", "realtime"] as const;
+
+export type ServiceCredentialCapability =
+	(typeof SERVICE_CREDENTIAL_CAPABILITIES)[number];
+
+export const isServiceCredentialCapability = (
+	value: string,
+): value is ServiceCredentialCapability =>
+	SERVICE_CREDENTIAL_CAPABILITIES.some((capability) => capability === value);
 
 export const storeServiceCredential = async (
 	sql: Sql,
@@ -581,7 +589,8 @@ export const revokeAccessTokens = async (
 export type DerivedCredentialKind =
 	| "branch_credential"
 	| "connection_uri"
-	| "role_password";
+	| "role_password"
+	| "realtime_secret";
 
 export type DerivedCredential = {
 	id: number;

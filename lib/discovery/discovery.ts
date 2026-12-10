@@ -1,5 +1,5 @@
 import { SCOPES } from "../capabilities/scopes.ts";
-import { REGIONS } from "../neon/regions.ts";
+import { REALTIME_REGIONS, REGIONS } from "../neon/regions.ts";
 
 const originWithoutTrailingSlash = (origin: string): string => origin.replace(/\/+$/, "");
 
@@ -126,12 +126,14 @@ The HTTP below is the protocol the CLI speaks.
 
 ## Register anonymously
 
-Request \`postgres\` and any optional services the app needs. \`data_api\` and \`auth\` are
-available before claim. \`functions\`, \`storage\`, and \`ai_gateway\` return a recorded
-\`reason: "requires_claim"\` decision. Calling a protected operation for one of those capabilities
-returns the \`capability_requires_claim\` error code.
+Request \`postgres\` and any optional services the app needs. \`data_api\`, \`auth\`, and
+\`realtime\` are available before claim. \`functions\`, \`storage\`, and \`ai_gateway\` return a
+recorded \`reason: "requires_claim"\` decision. Calling a protected operation for one of those
+capabilities returns the \`capability_requires_claim\` error code.
 
 \`region_id\` is optional and defaults to \`aws-us-east-2\`. Supported values: ${REGIONS.map((region) => `\`${region}\``).join(", ")}.
+\`realtime\` requires one of ${REALTIME_REGIONS.map((region) => `\`${region}\``).join(", ")}; any
+other region is \`400 invalid_request\` and creates no project. Projects run Postgres 18.
 
 \`project_name\` is optional (1 to 256 characters). It becomes the Neon project name and stays
 the project's name after the claim. Without it the project gets a generated name.
@@ -174,6 +176,8 @@ for granted services:
 - \`services.data_api.url\`
 - \`services.auth.base_url\`
 - \`services.auth.jwks_url\`
+- \`services.realtime.url\` (\`wss://\`), \`services.realtime.secret\`, and
+  \`services.realtime.allowed_origins\`
 
 ## Use the project
 
@@ -232,7 +236,8 @@ Authorization: Bearer <claim_status_access_token>
 The claim moves through \`pending\`, \`accepted\`, and \`reconciled\`. Stop using pre-claim
 credentials when the browser claim starts. At \`reconciled\`, the identity assertion, access
 tokens, project key, and database password no longer authorize project access. Auth and the
-Data API stay enabled and transfer with the project if they were enabled. The status endpoint
+Data API stay enabled and transfer with the project if they were enabled. Realtime stays enabled
+with a new secret, rotated when the browser claim starts. The status endpoint
 keeps returning the terminal \`reconciled\` state when retried with the retained status token.
 
 ## Add Auth or the Data API
@@ -295,6 +300,32 @@ dataApi: {
 
 \`dataApi: false\` disables through \`DELETE …/data-api/{database}\`. Omit \`dataApi\` to leave an
 existing Data API alone.
+
+## Add Realtime
+
+Request \`realtime\` at create, optionally with \`realtime.allowed_origins\` (up to 16 entries, each
+\`*\` or an http(s) origin). Sending \`realtime\` without the \`realtime\` capability is
+\`400 invalid_request\` and creates no project.
+
+\`\`\`http
+POST ${base}/v1/agent/identity
+Content-Type: application/json
+
+{"type":"anonymous","capabilities":["postgres","realtime"],"source":"your-agent","realtime":{"allowed_origins":["http://localhost:3000"]}}
+\`\`\`
+
+Or enable it later with \`preview: { realtime: { allowedOrigins: [...] } }\` in \`neon.ts\` and
+\`neon deploy\`, which sends:
+
+\`\`\`http
+POST ${base}/v1/projects/<project_id>/branches/<branch_id>/realtime
+Content-Type: application/json
+Authorization: Bearer <access_token>
+
+{"allowed_origins":["http://localhost:3000"]}
+\`\`\`
+
+GET the same path for the state and GET \`…/realtime/secret\` for the secret. DELETE disables it.
 
 ## Delete or revoke
 

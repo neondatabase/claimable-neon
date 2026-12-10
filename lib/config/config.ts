@@ -58,7 +58,8 @@ const schema = z.object({
 	NEON_API_HOST: z.string().url().default("https://console.neon.tech/api/v2"),
 	/** Region for a registration that does not request one. */
 	NEON_REGION_ID: z.enum(REGIONS).default("aws-us-east-2"),
-	NEON_PG_VERSION: z.coerce.number().int().min(14).max(19).default(17),
+	/** Neon Realtime requires Postgres 18 or later. */
+	NEON_PG_VERSION: z.coerce.number().int().min(14).max(19).default(18),
 
 	/** Ed25519 private JWK used to sign assertions and access tokens. */
 	TOKEN_SIGNING_KEY: z.string().min(1),
