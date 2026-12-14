@@ -52,6 +52,7 @@ import {
 	parseAuthServiceCredential,
 	parseAuthServiceCredentialPublic,
 	parseDataApiServiceCredential,
+	provisioningErrorAfterCleanup,
 	revokeProjectKey,
 } from "../neon/provisioning.ts";
 import { REGIONS } from "../neon/regions.ts";
@@ -682,17 +683,7 @@ const cleanupProvisioning = async (
 			cleanupFailures.push(`project: ${toServiceError(error).message}`);
 		}
 	}
-	if (cleanupFailures.length > 0) {
-		throw new ServiceError(
-			"internal_error",
-			"Provisioning failed and cleanup was incomplete.",
-			{
-				cause: input.original,
-				details: { cleanup_failures: cleanupFailures },
-			},
-		);
-	}
-	throw toServiceError(input.original);
+	throw provisioningErrorAfterCleanup(input.original, input.projectId, cleanupFailures);
 };
 
 const decodeServiceCredential = (

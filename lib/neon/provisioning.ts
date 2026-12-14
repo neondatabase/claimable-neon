@@ -464,6 +464,34 @@ export const deleteProvisionedProject = async (
 	}
 };
 
+export const provisioningErrorAfterCleanup = (
+	original: unknown,
+	projectId: string | undefined,
+	cleanupFailures: readonly string[],
+): ServiceError => {
+	if (cleanupFailures.length > 0) {
+		return new ServiceError(
+			"internal_error",
+			"Provisioning failed and cleanup was incomplete.",
+			{ cause: original, details: { cleanup_failures: cleanupFailures } },
+		);
+	}
+	const error = toServiceError(original);
+	if (
+		projectId !== undefined &&
+		error.code === "upstream_error" &&
+		error.origin === "upstream" &&
+		error.message === "Neon Auth already exists for this branch"
+	) {
+		return new ServiceError(
+			error.code,
+			`${error.message}. The temporary project was removed. Retry the same create request.`,
+			{ ...error.options, cause: error, retryable: true },
+		);
+	}
+	return error;
+};
+
 const deleteUninitializedProject = async (
 	client: NeonClient,
 	projectId: string,
