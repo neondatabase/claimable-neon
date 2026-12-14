@@ -140,5 +140,12 @@ describe("auth.md discovery", () => {
 			"You cannot add those services on the unclaimed project",
 		);
 		expect(markdown).not.toContain("deletes the pre-claim Managed Better Auth");
+		expect(markdown).toContain(
+			"`realtime` requires one of `aws-us-east-2`, `aws-us-east-1`, `aws-eu-central-1`, `aws-ap-southeast-1`",
+		);
+		expect(markdown).toContain(
+			"with a new secret, rotated when the browser claim starts",
+		);
+		expect(markdown).toContain("services.realtime.secret");
 	});
 });

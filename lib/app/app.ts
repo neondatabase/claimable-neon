@@ -20,6 +20,7 @@ import {
 	withGrantableConfigureScopes,
 	withGrantedCapability,
 	withoutDataApiQuery,
+	withoutRealtimeRead,
 } from "../capabilities/scopes.ts";
 import { generateClaimCode, hashClaimCode, normalizeClaimCode } from "../claims/codes.ts";
 import { claimCodeIssuance } from "../claims/issuance.ts";
@@ -52,9 +53,10 @@ import {
 	parseAuthServiceCredential,
 	parseAuthServiceCredentialPublic,
 	parseDataApiServiceCredential,
+	readRealtimeCredential,
 	revokeProjectKey,
 } from "../neon/provisioning.ts";
-import { REGIONS } from "../neon/regions.ts";
+import { REGIONS, requireRealtimeRegion } from "../neon/regions.ts";
 import {
 	type MatchedOperation,
 	type Operation,
@@ -66,9 +68,11 @@ import {
 	dataApiCreateBody,
 	dataApiCreateRequestsNeonAuth,
 } from "../proxy/data-api-body.ts";
+import { type RealtimeOptionsBody, realtimeOptionsBody } from "../proxy/realtime-body.ts";
 import {
 	type ClaimAttempt,
 	type Registration,
+	type ServiceCredentialCapability,
 	type Sql,
 	type UsageEventName,
 	createClaimAttempt,
@@ -80,6 +84,7 @@ import {
 	freezeIssuance,
 	getProjectKey,
 	getServiceCredentials,
+	isServiceCredentialCapability,
 	isTokenRevoked,
 	latestClaimAttempt,
 	markProjectKeyRevoked,
@@ -134,8 +139,23 @@ const identityRequest = z
 		region_id: z.enum(REGIONS).optional(),
 		project_name: z.string().trim().min(1).max(256).optional(),
 		data_api: dataApiCreateBody.optional(),
+		realtime: realtimeOptionsBody.optional(),
 	})
 	.strict();
+
+const realtimeBodyForIdentity = (
+	request: z.infer<typeof identityRequest>,
+	capabilities: ReturnType<typeof grantedCapabilities>,
+): RealtimeOptionsBody | undefined => {
+	if (request.realtime === undefined) return undefined;
+	if (!capabilities.includes("realtime")) {
+		throw new ServiceError(
+			"invalid_request",
+			"realtime configuration requires the realtime capability.",
+		);
+	}
+	return request.realtime;
+};
 
 const dataApiBodyForIdentity = (
 	request: z.infer<typeof identityRequest>,
@@ -924,7 +944,7 @@ const requestProxiedOperation = async (
 				response.data,
 				body,
 			);
-			await persistDisabledDataApi(dependencies, registration, matched);
+			await persistDisabledService(dependencies, registration, matched);
 		}
 		return response;
 	} catch (error) {
@@ -945,7 +965,7 @@ const requestProxiedOperation = async (
 				);
 			}
 			if (error.options.upstreamStatus === 404) {
-				await persistDisabledDataApi(dependencies, registration, matched);
+				await persistDisabledService(dependencies, registration, matched);
 			}
 			return relayedUpstreamResponse(error);
 		}
@@ -956,7 +976,7 @@ const requestProxiedOperation = async (
 const persistServiceCredential = async (
 	dependencies: AppDependencies,
 	registration: Registration,
-	capability: "auth" | "data_api",
+	capability: ServiceCredentialCapability,
 	credential: unknown,
 	scopes: Registration["scopes"],
 ): Promise<Registration["scopes"]> => {
@@ -1042,25 +1062,30 @@ const persistEnabledDataApi = async (
 	}
 };
 
-const persistDisabledDataApi = async (
+const persistDisabledService = async (
 	dependencies: AppDependencies,
 	registration: Registration,
 	matched: MatchedOperation,
 ): Promise<void> => {
 	if (matched.operation.method !== "DELETE") return;
-	if (matched.operation.capability !== "data_api") return;
-	if (
-		matched.params.branchId !== registration.neonBranchId ||
-		matched.params.databaseName !== registration.databaseName
-	) {
-		return;
+	if (matched.params.branchId !== registration.neonBranchId) return;
+	const capability = matched.operation.capability;
+	if (capability === "data_api") {
+		if (matched.params.databaseName !== registration.databaseName) return;
+		await deleteServiceCredential(dependencies.sql, registration.id, "data_api");
+		await updateRegistrationScopes(
+			dependencies.sql,
+			registration.id,
+			withoutDataApiQuery(registration.scopes),
+		);
+	} else if (capability === "realtime") {
+		await deleteServiceCredential(dependencies.sql, registration.id, "realtime");
+		await updateRegistrationScopes(
+			dependencies.sql,
+			registration.id,
+			withoutRealtimeRead(registration.scopes),
+		);
 	}
-	await deleteServiceCredential(dependencies.sql, registration.id, "data_api");
-	await updateRegistrationScopes(
-		dependencies.sql,
-		registration.id,
-		withoutDataApiQuery(registration.scopes),
-	);
 };
 
 const persistEnabledService = async (
@@ -1072,8 +1097,22 @@ const persistEnabledService = async (
 	body: unknown,
 ): Promise<void> => {
 	const capability = matched.operation.capability;
-	if (capability !== "auth" && capability !== "data_api") return;
 	if (matched.operation.method !== "POST") return;
+	if (capability === "realtime") {
+		if (matched.params.branchId !== registration.neonBranchId) return;
+		await persistServiceCredential(
+			dependencies,
+			registration,
+			"realtime",
+			await readRealtimeCredential(client, {
+				projectId: registration.neonProjectId,
+				branchId: registration.neonBranchId,
+			}),
+			registration.scopes,
+		);
+		return;
+	}
+	if (capability !== "auth" && capability !== "data_api") return;
 
 	const stored = await getServiceCredentials(dependencies.sql, registration.id);
 	if (capability === "data_api") {
@@ -1103,6 +1142,19 @@ const persistEnabledService = async (
 	if (stored.some((row) => row.capability === "auth")) return;
 	await persistAuthFromExisting(dependencies, registration, client, registration.scopes);
 };
+
+const recordRealtimeSecret = (
+	dependencies: AppDependencies,
+	registration: Registration,
+	branchId: string | undefined,
+): Promise<void> =>
+	recordDerivedCredential(dependencies.sql, {
+		registrationId: registration.id,
+		kind: "realtime_secret",
+		branchId,
+		scopes: ["realtime.read"],
+		expiresAt: registration.expiresAt,
+	});
 
 const proxyManagementRequest = async (
 	request: Request,
@@ -1165,6 +1217,12 @@ const proxyManagementRequest = async (
 			scopes: ["postgres.read", "postgres.write"],
 			expiresAt: authenticated.registration.expiresAt,
 		});
+	} else if (matched.operation.derivedCredential === "realtime_secret") {
+		await recordRealtimeSecret(
+			dependencies,
+			authenticated.registration,
+			matched.params.branchId,
+		);
 	}
 	const data = matched.operation.project
 		? projectResponse(response.data, matched.operation.project)
@@ -1271,6 +1329,11 @@ export const createApp = (dependencies: AppDependencies) => {
 		const decisions = decideCapabilities(request.capabilities);
 		const capabilities = grantedCapabilities(decisions);
 		const dataApiBody = dataApiBodyForIdentity(request, capabilities);
+		const realtimeBody = realtimeBodyForIdentity(request, capabilities);
+		requireRealtimeRegion(
+			capabilities,
+			request.region_id ?? dependencies.config.neonRegionId,
+		);
 		const scopes = withGrantableConfigureScopes(scopesForCapabilities(capabilities));
 		const registrationId = `reg_${randomUUID()}`;
 		const expiresAt = new Date(Date.now() + dependencies.config.projectTtlSeconds * 1000);
@@ -1303,6 +1366,7 @@ export const createApp = (dependencies: AppDependencies) => {
 				project,
 				capabilities,
 				dataApiBody,
+				realtimeBody,
 			);
 			const assertion = await mintAssertion(dependencies.signingKey, {
 				issuer: dependencies.config.issuer,
@@ -1329,10 +1393,7 @@ export const createApp = (dependencies: AppDependencies) => {
 				...encryptedKey,
 			});
 			for (const [capability, credential] of Object.entries(serviceCredentials)) {
-				if (
-					(capability !== "auth" && capability !== "data_api") ||
-					credential === undefined
-				) {
+				if (!isServiceCredentialCapability(capability) || credential === undefined) {
 					throw new ServiceError(
 						"internal_error",
 						"Provisioning produced an unknown service credential.",
@@ -1683,6 +1744,13 @@ export const createApp = (dependencies: AppDependencies) => {
 						stored.ciphertext,
 						stored.nonce,
 						lockedDependencies.config.keyEncryptionKey,
+					);
+				}
+				if (services.realtime !== undefined) {
+					await recordRealtimeSecret(
+						lockedDependencies,
+						registration,
+						registration.neonBranchId,
 					);
 				}
 				return context.json({

@@ -16,9 +16,9 @@ flow and how this differs from neon.new are in [`docs/overview.md`](docs/overvie
 ## Product model
 
 [Neon is a complete set of cloud backend primitives built around Lakebase Postgres](https://neon.com/docs/introduction/about).
-Claimable Neon starts with the database. The target pre-claim surface can also provision the Neon
-Data API and Managed Better Auth when requested at create or enabled later with `neon deploy`. Neon
-Object Storage, Neon Functions, and Neon AI Gateway require the project to be claimed.
+Claimable Neon starts with the database (Postgres 18). The target pre-claim surface can also
+provision the Neon Data API, Managed Better Auth, and Neon Realtime when requested at create or
+enabled later with `neon deploy`. Neon Object Storage, Neon Functions, and Neon AI Gateway require the project to be claimed.
 
 ## Why the service sits in the request path
 
@@ -43,6 +43,7 @@ read a project can also delete it. This service enforces the finer capability bo
 | `postgres` | always | Lakebase Postgres is always provisioned. |
 | `data_api` | on request or `neon deploy` | Neon Data API. Off by default at create. |
 | `auth` | on request or `neon deploy` | Managed Better Auth. Off by default at create. Transfers with the project. |
+| `realtime` | on request or `neon deploy` | Neon Realtime. Off by default at create. Only in `aws-us-east-2`, `aws-us-east-1`, `aws-eu-central-1`, and `aws-ap-southeast-1`. The secret is rotated at claim; Realtime stays enabled. |
 | `storage` | no | Neon Object Storage requires a claim. The S3 data plane bypasses this service, and Neon does not expose the storage quota needed to cap pre-claim usage. |
 | `functions` | no | Deployment requires a claim. `neon dev` can still run declared functions locally against the claimable database. |
 | `ai_gateway` | no | Neon AI Gateway requires a claim. |
@@ -128,10 +129,15 @@ DELETE /v1/projects/{id}
 POST   /v1/projects/{id}/branches/{branch}/data-api/{database}
 PATCH  /v1/projects/{id}/branches/{branch}/data-api/{database}
 DELETE /v1/projects/{id}/branches/{branch}/data-api/{database}
+GET    /v1/projects/{id}/branches/{branch}/realtime
+POST   /v1/projects/{id}/branches/{branch}/realtime
+DELETE /v1/projects/{id}/branches/{branch}/realtime
+GET    /v1/projects/{id}/branches/{branch}/realtime/secret
 ```
 
 Only `reconciled` means the claim finished. Pre-claim database passwords, the project key, and
-agent tokens are revoked before the transfer URL is exposed. Auth and the Data API stay enabled.
+agent tokens are revoked and the Realtime secret is rotated before the transfer URL is exposed.
+Auth, the Data API, and Realtime stay enabled.
 `accepted` means the service observed that the project moved; the same
 status poll then revokes the identity assertion and records `reconciled`.
 

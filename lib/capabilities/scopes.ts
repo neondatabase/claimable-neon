@@ -20,6 +20,8 @@ export const SCOPES = [
 	"functions.deploy",
 	"functions.invoke",
 	"ai_gateway.invoke",
+	"realtime.read",
+	"realtime.configure",
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -42,6 +44,7 @@ const CAPABILITY_SCOPES: Record<Capability, readonly Scope[]> = {
 	storage: ["storage.read", "storage.write"],
 	functions: ["functions.deploy", "functions.invoke"],
 	ai_gateway: ["ai_gateway.invoke"],
+	realtime: ["realtime.read", "realtime.configure"],
 };
 
 export const scopesForCapabilities = (capabilities: readonly Capability[]): Scope[] => {
@@ -53,12 +56,14 @@ export const scopesForCapabilities = (capabilities: readonly Capability[]): Scop
 };
 
 /**
- * Control-plane scopes every unclaimed token carries so `neon deploy` can enable Auth and the
- * Data API after a postgres-only create. `data_api.query` stays off until Data API is enabled.
+ * Control-plane scopes every unclaimed token carries so `neon deploy` can enable Auth, the Data
+ * API, and Realtime after a postgres-only create. `data_api.query` and `realtime.read` stay off
+ * until the service is enabled.
  */
 export const GRANTABLE_CONFIGURE_SCOPES: readonly Scope[] = [
 	"auth.configure",
 	"data_api.configure",
+	"realtime.configure",
 ];
 
 export const withGrantableConfigureScopes = (scopes: readonly Scope[]): Scope[] => {
@@ -76,6 +81,9 @@ export const withGrantedCapability = (
 /** Configure stays so a later deploy can re-enable without a new identity. */
 export const withoutDataApiQuery = (scopes: readonly Scope[]): Scope[] =>
 	withGrantableConfigureScopes(scopes.filter((scope) => scope !== "data_api.query"));
+
+export const withoutRealtimeRead = (scopes: readonly Scope[]): Scope[] =>
+	withGrantableConfigureScopes(scopes.filter((scope) => scope !== "realtime.read"));
 
 /** Neon's vocabulary for a branch credential — colon-delimited, and a closed set upstream. */
 export const NEON_CREDENTIAL_SCOPES = [

@@ -9,6 +9,7 @@ import type { Capability } from "../capabilities/capabilities.ts";
 import type { Scope } from "../capabilities/scopes.ts";
 import { ServiceError } from "../errors/errors.ts";
 import { dataApiCreateBody, dataApiUpdateBody } from "./data-api-body.ts";
+import { realtimeOptionsBody } from "./realtime-body.ts";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -30,7 +31,7 @@ export type Operation = {
 	/** Fields kept from the response. Absent means the response passes through unchanged. */
 	project?: readonly string[];
 	/** A secret-bearing response that must be tracked for claim-time teardown. */
-	derivedCredential?: "role_password";
+	derivedCredential?: "role_password" | "realtime_secret";
 	description: string;
 };
 
@@ -143,6 +144,23 @@ export const OPERATIONS: readonly Operation[] = [
 	},
 	{
 		method: "GET",
+		pattern: "/projects/:projectId/branches/:branchId/realtime",
+		scope: null,
+		description: "Realtime state",
+	},
+	{
+		method: "GET",
+		pattern: "/projects/:projectId/branches/:branchId/realtime/secret",
+		// `realtime.configure`, which every unclaimed token carries, rather than `realtime.read`:
+		// `neon deploy` enables Realtime and then pulls env with a token exchanged before the
+		// enable, and a caller holding `realtime.configure` can enable Realtime anyway.
+		scope: "realtime.configure",
+		capability: "realtime",
+		derivedCredential: "realtime_secret",
+		description: "Realtime secret",
+	},
+	{
+		method: "GET",
 		pattern: "/projects/:projectId/branches/:branchId/credentials",
 		scope: null,
 		description: "Branch credential metadata",
@@ -217,6 +235,21 @@ export const OPERATIONS: readonly Operation[] = [
 	},
 	{
 		method: "POST",
+		pattern: "/projects/:projectId/branches/:branchId/realtime",
+		scope: "realtime.configure",
+		capability: "realtime",
+		body: realtimeOptionsBody,
+		description: "Enable Realtime or update its allowed origins",
+	},
+	{
+		method: "DELETE",
+		pattern: "/projects/:projectId/branches/:branchId/realtime",
+		scope: "realtime.configure",
+		capability: "realtime",
+		description: "Disable Realtime",
+	},
+	{
+		method: "POST",
 		pattern: "/projects/:projectId/branches/:branchId/buckets",
 		scope: "storage.write",
 		capability: "storage",
@@ -246,12 +279,19 @@ export type MatchedOperation = {
  * Neon 404 "not enabled" and 409 "already enabled" on Auth / Data API must reach the CLI as
  * those statuses. Mapping them to `upstream_error` 502 breaks `getNeonAuth` → null,
  * `enableNeonAuth` → GET-existing, and Data API disable retry after a failed local cleanup.
+ * Realtime 404 means "not available in this region" or "not enabled", which `neon env pull`
+ * reads as Realtime being absent. Realtime POST 400 (Postgres older than 18) and every 404 are
+ * permanent for the project, so they must not look like a Neon outage.
  * Other 4xx stay wrapped: a project-key 401 is ours, not the caller's.
  */
 export const shouldRelayUpstreamStatus = (
 	operation: Pick<Operation, "method" | "pattern">,
 	status: number,
 ): boolean => {
+	if (/\/realtime(\/secret)?$/.test(operation.pattern)) {
+		if (status === 404) return true;
+		return operation.method === "POST" && status === 400;
+	}
 	const authOrDataApi =
 		operation.pattern.endsWith("/auth") || operation.pattern.includes("/data-api/");
 	if (!authOrDataApi) return false;

@@ -714,6 +714,173 @@ describe("local Claimable Neon service", () => {
 		expect(body.error.message).toContain("aws-eu-central-1");
 	});
 
+	it("refuses realtime outside its regions and realtime options without the capability", async () => {
+		const outsideRegion = await fetch(`${baseUrl}/v1/agent/identity`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				type: "anonymous",
+				capabilities: ["postgres", "realtime"],
+				region_id: "aws-us-west-2",
+				source: "local_e2e_realtime_region",
+			}),
+		});
+		expect(outsideRegion.status).toBe(400);
+		const regionBody = z
+			.object({ error: z.object({ code: z.string(), message: z.string() }) })
+			.parse(await outsideRegion.json());
+		expect(regionBody.error.code).toBe("invalid_request");
+		expect(regionBody.error.message).toContain("aws-us-west-2");
+		expect(regionBody.error.message).toContain("aws-ap-southeast-1");
+
+		const withoutCapability = await fetch(`${baseUrl}/v1/agent/identity`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				type: "anonymous",
+				capabilities: ["postgres"],
+				realtime: { allowed_origins: ["http://localhost:3000"] },
+				source: "local_e2e_realtime_without_capability",
+			}),
+		});
+		expect(withoutCapability.status).toBe(400);
+		expect(errorResponse.parse(await withoutCapability.json()).error.code).toBe(
+			"invalid_request",
+		);
+	});
+
+	it("provisions Realtime at create and rotates its secret when the claim starts", async () => {
+		const databaseUrl = process.env.DATABASE_URL;
+		if (!databaseUrl) {
+			throw new Error("DATABASE_URL is required to read derived_credentials.");
+		}
+		const orgApiKey = process.env.NEON_ORG_API_KEY;
+		if (!orgApiKey) {
+			throw new Error("NEON_ORG_API_KEY is required to read Realtime after claim start.");
+		}
+		const neonApi = async (path: string): Promise<unknown> =>
+			json(
+				await fetch(`https://console.neon.tech/api/v2${path}`, {
+					headers: { authorization: `Bearer ${orgApiKey}`, accept: "application/json" },
+				}),
+			);
+		const realtimeState = z.object({
+			enabled: z.boolean(),
+			pending: z.boolean(),
+			revision: z.number(),
+			allowed_origins: z.array(z.string()),
+		});
+		const realtimeSecret = z.object({ secret: z.string().min(1) });
+
+		const registration = registrationResponse.parse(
+			await json(
+				await fetch(`${baseUrl}/v1/agent/identity`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						type: "anonymous",
+						capabilities: ["postgres", "realtime"],
+						realtime: { allowed_origins: ["http://localhost:3000"] },
+						source: "local_e2e_realtime",
+					}),
+				}),
+			),
+		);
+		const projectId = registration.project.id;
+		const branchPath = `/projects/${projectId}/branches/${registration.project.branch_id}/realtime`;
+		let testFailure: unknown;
+
+		try {
+			expect(registration.capabilities).toContainEqual({
+				capability: "realtime",
+				granted: true,
+			});
+			const authorization = {
+				authorization: `Bearer ${await exchange(registration.identity_assertion)}`,
+			};
+
+			const credentials = z
+				.object({
+					services: z.object({
+						realtime: z.object({
+							url: z.string().startsWith("wss://"),
+							secret: z.string().min(1),
+							allowed_origins: z.array(z.string()),
+						}),
+					}),
+				})
+				.parse(
+					await json(
+						await fetch(`${baseUrl}/v1/projects/${projectId}/credentials`, {
+							headers: authorization,
+						}),
+					),
+				);
+			expect(credentials.services.realtime.allowed_origins).toEqual([
+				"http://localhost:3000",
+			]);
+
+			const proxiedSecret = realtimeSecret.parse(
+				await json(
+					await fetch(`${baseUrl}/v1${branchPath}/secret`, { headers: authorization }),
+				),
+			);
+			expect(proxiedSecret.secret).toBe(credentials.services.realtime.secret);
+			const before = realtimeState.parse(await neonApi(branchPath));
+
+			const claim = claimCodeResponse.parse(
+				await json(
+					await fetch(`${baseUrl}/v1/projects/${projectId}/claim`, {
+						method: "POST",
+						headers: authorization,
+					}),
+				),
+			);
+			expect((await postClaimCode(claim.user_code)).status).toBe(303);
+
+			const after = realtimeState.parse(await neonApi(branchPath));
+			expect(after.enabled).toBe(true);
+			expect(after.pending).toBe(false);
+			expect(after.revision).toBeGreaterThan(before.revision);
+			expect(after.allowed_origins).toEqual(["http://localhost:3000"]);
+			const rotated = realtimeSecret.parse(await neonApi(`${branchPath}/secret`));
+			expect(rotated.secret).not.toBe(credentials.services.realtime.secret);
+
+			const sql = openSql(databaseUrl);
+			try {
+				const secrets = await sql.query<{ revoked: boolean }>(
+					`select d.revoked_at is not null as revoked
+					from derived_credentials d
+					join registrations r on r.id = d.registration_id
+					where r.neon_project_id = $1 and d.kind = 'realtime_secret'`,
+					[projectId],
+				);
+				expect(secrets.rows.length).toBeGreaterThan(0);
+				expect(secrets.rows.every((row) => row.revoked)).toBe(true);
+			} finally {
+				await sql.end();
+			}
+		} catch (error) {
+			testFailure = error;
+		}
+
+		const deleted = await fetch(
+			`https://console.neon.tech/api/v2/projects/${encodeURIComponent(projectId)}`,
+			{
+				method: "DELETE",
+				headers: { authorization: `Bearer ${orgApiKey}`, accept: "application/json" },
+			},
+		);
+		if (deleted.status !== 200 && deleted.status !== 204 && deleted.status !== 404) {
+			throw new Error(
+				`Cleanup failed with HTTP ${deleted.status}: ${await deleted.text()}`,
+			);
+		}
+		if (testFailure) {
+			throw testFailure;
+		}
+	});
+
 	it("refuses a blank project_name", async () => {
 		const response = await fetch(`${baseUrl}/v1/agent/identity`, {
 			method: "POST",

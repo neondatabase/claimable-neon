@@ -156,6 +156,21 @@ describe("shouldRelayUpstreamStatus", () => {
 		).toBe(true);
 	});
 
+	it("relays Realtime 404s and the Postgres version 400 as the caller's statuses", () => {
+		const realtime = {
+			method: "GET",
+			pattern: "/projects/:projectId/branches/:branchId/realtime",
+		} as const;
+		const secret = { ...realtime, pattern: `${realtime.pattern}/secret` };
+		expect(shouldRelayUpstreamStatus(realtime, 404)).toBe(true);
+		expect(shouldRelayUpstreamStatus(secret, 404)).toBe(true);
+		expect(shouldRelayUpstreamStatus({ ...realtime, method: "POST" }, 404)).toBe(true);
+		expect(shouldRelayUpstreamStatus({ ...realtime, method: "POST" }, 400)).toBe(true);
+		expect(shouldRelayUpstreamStatus({ ...realtime, method: "POST" }, 401)).toBe(false);
+		expect(shouldRelayUpstreamStatus({ ...realtime, method: "DELETE" }, 404)).toBe(true);
+		expect(shouldRelayUpstreamStatus({ ...realtime, method: "DELETE" }, 400)).toBe(false);
+	});
+
 	it("does not relay other statuses or routes", () => {
 		expect(
 			shouldRelayUpstreamStatus(
@@ -284,6 +299,32 @@ describe("request body validation", () => {
 			branchId: "br-2",
 			databaseName: "neondb",
 		});
+	});
+
+	it("allows the Realtime routes neon deploy and neon env pull use", () => {
+		const branch = "/projects/proj-1/branches/br-2/realtime";
+		expect(matchOperation("GET", branch)?.operation.scope).toBeNull();
+		expect(matchOperation("DELETE", branch)?.operation.scope).toBe("realtime.configure");
+		const secret = matchOperation("GET", `${branch}/secret`)?.operation;
+		expect(secret?.scope).toBe("realtime.configure");
+		expect(secret?.derivedCredential).toBe("realtime_secret");
+		expect(matchOperation("POST", `${branch}/rotate_secret`)).toBeNull();
+	});
+
+	it("accepts Realtime allowed origins and refuses anything else", () => {
+		const schema = bodyFor("POST", "/projects/:projectId/branches/:branchId/realtime");
+		expect(schema?.safeParse({}).success).toBe(true);
+		expect(
+			schema?.safeParse({ allowed_origins: ["https://app.example.com", "*"] }).success,
+		).toBe(true);
+		expect(
+			schema?.safeParse({ allowed_origins: ["https://app.example.com/"] }).success,
+		).toBe(false);
+		expect(
+			schema?.safeParse({ allowed_origins: Array(17).fill("https://a.example.com") })
+				.success,
+		).toBe(false);
+		expect(schema?.safeParse({ rotate_secret: true }).success).toBe(false);
 	});
 
 	it("does not mint or revoke branch credentials before claim", () => {

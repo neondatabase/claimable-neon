@@ -28,6 +28,7 @@ target shape.
 | Usage events in the state database and track.neon.tech (Zerobus) emission | `lib/analytics/`, `lib/store/` | `test/analytics.test.ts`; live `POST https://track.neon.tech/v1/track` 202 after analytics-events prod 2026-08-28 |
 | Daily unclaimed-project purge (30 days from `created_at`; 72h remains agent/token expiry only) | `lib/janitor/`, `src/janitor.ts`, `neon.ts` `janitor` Function, `daily-purge` trigger | `test/janitor-selection.test.ts`, `test/janitor-trigger.test.ts`, `test/janitor-app.test.ts`, `test/janitor-config.test.ts`, `test/e2e/janitor.test.ts`, `test/e2e/janitor-retry.test.ts`, `test/e2e/retention-cleanup.test.ts` |
 | Real project provisioning, operation readiness, project-scoped key minting, Managed Better Auth and Data API at create or later via the allowlisted POSTs (including Data API `neon_auth` recording Auth from GET `/auth`), identity `data_api` create body, Data API DELETE bookkeeping, and cleanup (including deleting a project whose initialization fails) | `lib/neon/`, `lib/app/app.ts`, `lib/proxy/data-api-body.ts` | `test/e2e/local-service.test.ts`, `test/e2e/provisioning-cleanup.test.ts`, `test/data-api-body.test.ts`, `test/allowlist.test.ts` |
+| Neon Realtime at create or later via the allowlisted POST (region check before provisioning, `services.realtime` credential, `realtime.read` on enable, secret rotation at claim) | `lib/neon/provisioning.ts`, `lib/neon/regions.ts`, `lib/proxy/realtime-body.ts`, `lib/app/app.ts`, `lib/claims/reconcile.ts` | `test/realtime.test.ts`, `test/identity-request.test.ts`, `test/allowlist.test.ts`, `test/e2e/local-service.test.ts` |
 | Store schema and registration, token, capability, credential, and revocation queries | `lib/store/` | exercised by `test/e2e/local-service.test.ts` |
 | Local Node server and migration flow | `src/local.ts`, `lib/store/migrate.ts` | run locally against the persistent state database |
 | Production-only Sentry error monitoring (`src/function.ts` imports enabled instrumentation; `src/local.ts` does not) | `src/instrument.ts`, `src/function.ts`, `lib/app/app.ts` | `test/errors.test.ts`; captures `internal_error`, transport `upstream_error`, and upstream 5xx. Tags `upstream_status` when Neon returned one. 4xx `ServiceError`s are not issues. |
@@ -90,9 +91,10 @@ wait on a dbt stg/fact for `event_source` `claimable-neon`. neon.new's JDBC-from
 not used here.
 
 **Claim preparation rotates issued Postgres secrets before exposing the Neon transfer URL.** The
-service revokes the project-scoped API key, disables the compute to terminate and block database
+service revokes the project-scoped API key, rotates the Realtime secret when Realtime is enabled
+and waits for Neon to apply it, disables the compute to terminate and block database
 sessions, resets every password-authenticated role, re-enables the compute, and revokes access
-tokens. Auth and the Data API stay enabled. It then redirects the human to accept the transfer.
+tokens. Auth, the Data API, and Realtime stay enabled. It then redirects the human to accept the transfer.
 A later submit of the same live code reuses that transfer URL and does not rotate again.
 The identity assertion remains valid only for claim-status token exchange. After the project
 leaves the source organization, the first status poll revokes the assertion and records
@@ -105,6 +107,14 @@ lost.
 Neon still fetches the URL. `add_default_grants` and `skip_auth_schema` are refused. DELETE
 drops the stored Data API credential and `data_api.query` when branch and database match the
 registration. Access tokens are not revoked.
+
+**Pre-claim Realtime.** Identity may send `realtime` with `allowed_origins`, and `neon deploy`
+reaches GET/POST/DELETE `…/realtime` and GET `…/realtime/secret` through the proxy. Projects are
+created on Postgres 18, which Realtime requires. A Realtime request outside `aws-us-east-2`,
+`aws-us-east-1`, `aws-eu-central-1`, and `aws-ap-southeast-1` is refused before a project exists.
+The secret route needs `realtime.configure`, which every unclaimed token carries, because
+`neon deploy` enables Realtime and then pulls env with a token exchanged before the enable.
+Every secret read is recorded as a `realtime_secret` derived credential and marked revoked at claim.
 
 ## Known open questions
 

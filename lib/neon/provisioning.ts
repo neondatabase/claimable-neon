@@ -10,6 +10,7 @@ import {
 	dataApiCreateBodyForProvisioning,
 	dataApiCreateRequestsNeonAuth,
 } from "../proxy/data-api-body.ts";
+import type { RealtimeOptionsBody } from "../proxy/realtime-body.ts";
 import type { NeonClient } from "./client.ts";
 import type { RegionId } from "./regions.ts";
 
@@ -97,6 +98,27 @@ export const parseDataApiServiceCredential = (data: unknown) =>
 
 export const parseAuthServiceCredentialPublic = (data: unknown) =>
 	parseUpstream(authCredentialPublic, data, "reading Managed Better Auth");
+
+const realtimeStateResponse = z.object({
+	enabled: z.boolean(),
+	pending: z.boolean(),
+	invocation_url: z.string().url().optional(),
+	revision: z.number().int().optional(),
+	allowed_origins: z.array(z.string()).optional(),
+});
+
+const realtimeSecretResponse = z.object({
+	secret: z.string().min(1),
+	pending: z.boolean(),
+});
+
+export type RealtimeState = z.infer<typeof realtimeStateResponse>;
+
+export type RealtimeServiceCredential = {
+	url: string;
+	secret: string;
+	allowed_origins: string[];
+};
 
 const transferRequestResponse = z.object({
 	id: z.string().min(1),
@@ -201,6 +223,7 @@ export type MintedProjectKey = {
 export type ProvisionedServiceCredentials = {
 	auth?: z.infer<typeof authCredential> | z.infer<typeof authCredentialPublic>;
 	data_api?: z.infer<typeof dataApiCredential>;
+	realtime?: RealtimeServiceCredential;
 };
 
 export type ProjectTransferRequest = {
@@ -318,9 +341,10 @@ export const configureCapabilities = async (
 	project: ProvisionedProject,
 	capabilities: readonly Capability[],
 	dataApiBody?: DataApiCreateBody,
+	realtimeBody?: RealtimeOptionsBody,
 ): Promise<ProvisionedServiceCredentials> => {
 	const credentials: ProvisionedServiceCredentials = {};
-	const projectPath = `/projects/${pathSegment(project.projectId)}/branches/${pathSegment(project.branchId)}`;
+	const projectPath = branchPath(project);
 
 	if (capabilities.includes("auth")) {
 		const response = await client.post(`${projectPath}/auth`, {
@@ -346,7 +370,152 @@ export const configureCapabilities = async (
 		}
 	}
 
+	if (capabilities.includes("realtime")) {
+		await client.post(`${projectPath}/realtime`, realtimeBody ?? {});
+		credentials.realtime = await readRealtimeCredential(client, project);
+	}
+
 	return credentials;
+};
+
+type BranchRef = Pick<ProvisionedProject, "projectId" | "branchId">;
+
+const branchPath = (branch: BranchRef): string =>
+	`/projects/${pathSegment(branch.projectId)}/branches/${pathSegment(branch.branchId)}`;
+
+/** `@neon/realtime` connects over WebSocket; Neon reports the endpoint as https. */
+export const realtimeWebSocketUrl = (invocationUrl: string): string => {
+	const url = new URL(invocationUrl);
+	if (url.protocol !== "https:") {
+		throw new ServiceError(
+			"upstream_error",
+			`Neon returned a Realtime invocation URL with protocol ${url.protocol}; expected https:.`,
+			{ origin: "upstream" },
+		);
+	}
+	url.protocol = "wss:";
+	return url.toString();
+};
+
+export const realtimeRotated = (
+	state: RealtimeState,
+	previousRevision: number,
+): boolean =>
+	!state.pending && state.revision !== undefined && state.revision > previousRevision;
+
+const REALTIME_TIMEOUT_MS = 60_000;
+
+const realtimeTimeout = (action: string): ServiceError =>
+	new ServiceError("upstream_error", `Timed out waiting for Neon to ${action}.`, {
+		origin: "upstream",
+	});
+
+const getRealtimeState = async (
+	client: NeonClient,
+	branch: BranchRef,
+): Promise<RealtimeState> => {
+	const response = await client.get(`${branchPath(branch)}/realtime`);
+	return parseUpstream(realtimeStateResponse, response.data, "reading Realtime");
+};
+
+const waitForRealtime = async (
+	client: NeonClient,
+	branch: BranchRef,
+	isDone: (state: RealtimeState) => boolean,
+	action: string,
+): Promise<RealtimeState> => {
+	const deadline = Date.now() + REALTIME_TIMEOUT_MS;
+	while (true) {
+		const state = await getRealtimeState(client, branch);
+		if (isDone(state)) return state;
+		if (Date.now() >= deadline) throw realtimeTimeout(action);
+		await setTimeout(OPERATION_POLL_INTERVAL_MS);
+	}
+};
+
+/** Neon enables Realtime asynchronously: the POST returns 202 and GET reports `pending`. */
+export const readRealtimeCredential = async (
+	client: NeonClient,
+	branch: BranchRef,
+): Promise<RealtimeServiceCredential> => {
+	const deadline = Date.now() + REALTIME_TIMEOUT_MS;
+	while (true) {
+		const state = await waitForRealtime(
+			client,
+			branch,
+			(current) => !current.pending,
+			"enable Realtime",
+		);
+		if (!state.enabled || state.invocation_url === undefined) {
+			throw new ServiceError(
+				"upstream_error",
+				"Neon reported Realtime as not enabled after enabling it.",
+				{ origin: "upstream", details: { enabled: state.enabled } },
+			);
+		}
+		const response = await client.get(`${branchPath(branch)}/realtime/secret`);
+		const secret = parseUpstream(
+			realtimeSecretResponse,
+			response.data,
+			"reading the Realtime secret",
+		);
+		if (!secret.pending) {
+			return {
+				url: realtimeWebSocketUrl(state.invocation_url),
+				secret: secret.secret,
+				allowed_origins: state.allowed_origins ?? [],
+			};
+		}
+		if (Date.now() >= deadline) throw realtimeTimeout("issue the Realtime secret");
+		await setTimeout(OPERATION_POLL_INTERVAL_MS);
+	}
+};
+
+/**
+ * Replaces the Realtime secret so a holder of the pre-claim secret loses access. Realtime stays
+ * enabled. A branch without Realtime (disabled, or in a region Neon does not serve it from) has
+ * no secret to rotate.
+ */
+export const rotateRealtimeSecret = async (
+	client: NeonClient,
+	branch: BranchRef,
+): Promise<void> => {
+	let state: RealtimeState;
+	try {
+		state = await waitForRealtime(
+			client,
+			branch,
+			(current) => !current.pending,
+			"settle Realtime before the claim",
+		);
+	} catch (error) {
+		if (
+			error instanceof ServiceError &&
+			error.code === "upstream_error" &&
+			error.options.upstreamStatus === 404
+		) {
+			return;
+		}
+		throw error;
+	}
+	if (!state.enabled) return;
+	const previousRevision = state.revision;
+	if (previousRevision === undefined) {
+		throw new ServiceError(
+			"upstream_error",
+			"Neon reported Realtime enabled without a revision, so the secret rotation cannot be confirmed.",
+			{ origin: "upstream" },
+		);
+	}
+	await retryRepeatableNeonCall(() =>
+		client.post(`${branchPath(branch)}/realtime/rotate_secret`),
+	);
+	await waitForRealtime(
+		client,
+		branch,
+		(current) => realtimeRotated(current, previousRevision),
+		"rotate the Realtime secret",
+	);
 };
 
 export const revokeProjectKey = async (

@@ -2,9 +2,9 @@
  * The capability vocabulary, and what a pre-claim project is allowed to have.
  *
  * A capability is what a caller asks for ("I want object storage"). A scope is what an issued
- * token may do ("storage.write"). They are deliberately separate: Auth and Data API are off at
- * create unless requested, and can be enabled later through the allowlisted POSTs; scopes are
- * checked on every request.
+ * token may do ("storage.write"). They are deliberately separate: Auth, the Data API, and Realtime
+ * are off at create unless requested, and can be enabled later through the allowlisted POSTs;
+ * scopes are checked on every request.
  */
 
 /** Everything a caller may ask for. Ordering is the order we report status in. */
@@ -15,6 +15,7 @@ export const CAPABILITIES = [
 	"storage",
 	"functions",
 	"ai_gateway",
+	"realtime",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -52,7 +53,11 @@ export const ALWAYS_GRANTED: readonly Capability[] = ["postgres"];
  * Grantable pre-claim, but only when the caller asks — at create, or later via `neon deploy`.
  * Default-off at create is deliberate: enabling Auth sends mail through Neon's shared SMTP.
  */
-export const GRANTABLE_ON_REQUEST: readonly Capability[] = ["data_api", "auth"];
+export const GRANTABLE_ON_REQUEST: readonly Capability[] = [
+	"data_api",
+	"auth",
+	"realtime",
+];
 
 /**
  * Not available pre-claim. Every request for one of these is recorded before it is denied —
@@ -79,6 +84,7 @@ const DENIAL_MESSAGES: Record<Capability, string> = {
 		"Deploying functions needs a claimed project. `neon dev` runs functions locally against this database without deploying them.",
 	ai_gateway:
 		"The AI Gateway is only available on a claimed project. Claim this project to enable it.",
+	realtime: "",
 };
 
 /**
