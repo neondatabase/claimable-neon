@@ -219,7 +219,7 @@ describe("local Claimable Neon service", () => {
 			cleanupToken = await exchange(assertion);
 			const authorization = { authorization: `Bearer ${accessToken}` };
 
-			const credentials = credentialsResponse.parse(
+			const credentials = publicAuthCredentialsResponse.parse(
 				await json(
 					await fetch(`${baseUrl}/v1/projects/${projectId}/credentials`, {
 						headers: authorization,

@@ -126,3 +126,27 @@ export const dataApiCreateBodyForProvisioning = (
 
 export const dataApiCreateRequestsNeonAuth = (body: DataApiCreateBody): boolean =>
 	body.auth_provider === "neon_auth";
+
+export type ServiceProvisioning = {
+	createAuth: boolean;
+	dataApiBody: DataApiCreateBody | undefined;
+};
+
+/**
+ * A Data API created with Neon Auth sets up Neon Auth itself, so `POST /auth` is skipped then.
+ * Sent first, it races the Data API create: that create looks for Neon Auth on a read replica,
+ * can miss the row `POST /auth` just wrote, and answers 409 "Neon Auth already exists for this
+ * branch".
+ */
+export const serviceProvisioning = (
+	authGranted: boolean,
+	dataApiGranted: boolean,
+	requested: DataApiCreateBody | undefined,
+): ServiceProvisioning => {
+	const dataApiBody = dataApiGranted
+		? dataApiCreateBodyForProvisioning(authGranted, requested)
+		: undefined;
+	const dataApiCreatesAuth =
+		dataApiBody !== undefined && dataApiCreateRequestsNeonAuth(dataApiBody);
+	return { createAuth: authGranted && !dataApiCreatesAuth, dataApiBody };
+};

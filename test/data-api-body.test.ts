@@ -5,6 +5,7 @@ import {
 	dataApiCreateBodyForProvisioning,
 	dataApiUpdateBody,
 	jwksUrlRefusal,
+	serviceProvisioning,
 } from "../lib/proxy/data-api-body.ts";
 
 const validExternal = {
@@ -110,5 +111,33 @@ describe("dataApiCreateBodyForProvisioning", () => {
 		});
 		expect(dataApiCreateBodyForProvisioning(false, undefined)).toEqual({});
 		expect(dataApiCreateBodyForProvisioning(true, validExternal)).toEqual(validExternal);
+	});
+});
+
+describe("serviceProvisioning", () => {
+	it("lets a Neon Auth Data API create Auth instead of sending POST /auth before it", () => {
+		const neonAuth = { createAuth: false, dataApiBody: { auth_provider: "neon_auth" } };
+		expect(serviceProvisioning(true, true, undefined)).toEqual(neonAuth);
+		expect(serviceProvisioning(true, true, { auth_provider: "neon_auth" })).toEqual(
+			neonAuth,
+		);
+		expect(serviceProvisioning(false, true, { auth_provider: "neon_auth" })).toEqual(
+			neonAuth,
+		);
+	});
+
+	it("creates Auth itself when the Data API does not use Neon Auth or is not granted", () => {
+		expect(serviceProvisioning(true, true, validExternal)).toEqual({
+			createAuth: true,
+			dataApiBody: validExternal,
+		});
+		expect(serviceProvisioning(true, false, undefined)).toEqual({
+			createAuth: true,
+			dataApiBody: undefined,
+		});
+		expect(serviceProvisioning(false, true, undefined)).toEqual({
+			createAuth: false,
+			dataApiBody: {},
+		});
 	});
 });

@@ -7,8 +7,8 @@ import type { Config } from "../config/config.ts";
 import { ServiceError, toServiceError } from "../errors/errors.ts";
 import {
 	type DataApiCreateBody,
-	dataApiCreateBodyForProvisioning,
 	dataApiCreateRequestsNeonAuth,
+	serviceProvisioning,
 } from "../proxy/data-api-body.ts";
 import type { RealtimeOptionsBody } from "../proxy/realtime-body.ts";
 import type { NeonClient } from "./client.ts";
@@ -84,8 +84,9 @@ const dataApiCredential = z.object({
 	url: z.string().url(),
 });
 
+// A Data API create picks the Neon Auth provider from a Neon feature flag, so check it here.
 const authCredentialPublic = z.object({
-	auth_provider: z.string().min(1),
+	auth_provider: z.literal("better_auth"),
 	base_url: z.string().url(),
 	jwks_url: z.string().url(),
 });
@@ -340,13 +341,18 @@ export const configureCapabilities = async (
 	client: NeonClient,
 	project: ProvisionedProject,
 	capabilities: readonly Capability[],
-	dataApiBody?: DataApiCreateBody,
+	requestedDataApiBody?: DataApiCreateBody,
 	realtimeBody?: RealtimeOptionsBody,
 ): Promise<ProvisionedServiceCredentials> => {
 	const credentials: ProvisionedServiceCredentials = {};
 	const projectPath = branchPath(project);
+	const { createAuth, dataApiBody } = serviceProvisioning(
+		capabilities.includes("auth"),
+		capabilities.includes("data_api"),
+		requestedDataApiBody,
+	);
 
-	if (capabilities.includes("auth")) {
+	if (createAuth) {
 		const response = await client.post(`${projectPath}/auth`, {
 			auth_provider: "better_auth",
 			database_name: project.databaseName,
@@ -354,17 +360,13 @@ export const configureCapabilities = async (
 		credentials.auth = parseAuthServiceCredential(response.data);
 	}
 
-	if (capabilities.includes("data_api")) {
-		const body = dataApiCreateBodyForProvisioning(
-			capabilities.includes("auth"),
-			dataApiBody,
-		);
+	if (dataApiBody !== undefined) {
 		const response = await client.post(
 			`${projectPath}/data-api/${pathSegment(project.databaseName)}`,
-			body,
+			dataApiBody,
 		);
 		credentials.data_api = parseDataApiServiceCredential(response.data);
-		if (dataApiCreateRequestsNeonAuth(body) && credentials.auth === undefined) {
+		if (dataApiCreateRequestsNeonAuth(dataApiBody)) {
 			const existing = await client.get(`${projectPath}/auth`);
 			credentials.auth = parseAuthServiceCredentialPublic(existing.data);
 		}
